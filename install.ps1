@@ -1,54 +1,62 @@
-# Sets up Gemini's work folder with file-based memory:
-#   <root>\GEMINI.md   rules agy / Gemini CLI loads into every job
-#   <root>\JOURNAL.md  log of delegated jobs (created empty if missing)
-#   <root>\.git        agy / Gemini CLI look for GEMINI.md up to the git root, so the root must be a repo
+# Installs "memory between chats" for Gemini.
 #
-#   .\install.ps1                         # root = ~\gemini-work (or $env:AGY_WORK_ROOT)
-#   .\install.ps1 -Root D:\ai\gemini-work
-#   .\install.ps1 -Project my-game        # also creates <root>\my-game\GEMINI.md from the template
-#   .\install.ps1 -Force                  # overwrite an existing root GEMINI.md (a .bak is kept)
+# Antigravity (the app and the agy CLI): a plugin in ~/.gemini/config/plugins/chat-memory/ with the
+# rules (rules/AGENTS.md, always on) and two slash commands, /remember and /recall.
+# Gemini CLI (optional, -GeminiCli): the rules as a marked block in ~/.gemini/GEMINI.md and the same
+# two commands in ~/.gemini/commands/.
+#
+#   .\install.ps1                  # Antigravity, English rules (trigger: +m / "remember chat")
+#   .\install.ps1 -Lang ru         # Russian rules (trigger: +з / «запомни чат»)
+#   .\install.ps1 -GeminiCli       # also Gemini CLI
+#   .\install.ps1 -Uninstall       # remove (add -GeminiCli to remove the Gemini CLI part too)
 param(
-  [string]$Root = $(if ($env:AGY_WORK_ROOT) { $env:AGY_WORK_ROOT } else { Join-Path $HOME "gemini-work" }),
-  [string]$Project = "",
-  [switch]$Force
+  [ValidateSet("en", "ru")] [string]$Lang = "en",
+  [switch]$GeminiCli,
+  [switch]$Uninstall,
+  [string]$GeminiHome = $(Join-Path $HOME ".gemini")
 )
 $ErrorActionPreference = "Stop"
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$src = $PSScriptRoot
+$plugin = Join-Path $GeminiHome "config\plugins\chat-memory"
 
-New-Item -ItemType Directory -Force $Root | Out-Null
-$Root = (Resolve-Path $Root).Path
-
-$rules = Join-Path $Root "GEMINI.md"
-if ((Test-Path $rules) -and -not $Force) {
-  Write-Host "Kept existing $rules (use -Force to replace it)"
-} else {
-  if (Test-Path $rules) { Copy-Item $rules "$rules.bak" -Force }
-  Copy-Item (Join-Path $PSScriptRoot "GEMINI.md") $rules -Force
-  Write-Host "Wrote $rules"
+# --- Antigravity plugin ---
+if (Test-Path $plugin) { Remove-Item -Recurse -Force $plugin }
+if ($Uninstall) { Write-Host "Removed $plugin" }
+else {
+  New-Item -ItemType Directory -Force (Join-Path $plugin "rules") | Out-Null
+  Copy-Item (Join-Path $src "plugin.json") $plugin
+  Copy-Item (Join-Path $src "rules\memory-rules.$Lang.md") (Join-Path $plugin "rules\AGENTS.md")
+  Copy-Item -Recurse (Join-Path $src "skills") $plugin
+  Write-Host "Antigravity: installed the chat-memory plugin ($Lang) into $plugin"
 }
 
-$journal = Join-Path $Root "JOURNAL.md"
-if (-not (Test-Path $journal)) {
-  [IO.File]::WriteAllText($journal, "# Gemini work journal`n", (New-Object System.Text.UTF8Encoding($false)))
-  Write-Host "Created $journal"
-}
-
-if (-not (Test-Path (Join-Path $Root ".git"))) {
-  if (Get-Command git -ErrorAction SilentlyContinue) {
-    git -C $Root init -q
-    Write-Host "Initialised a git repository in $Root"
+# --- Gemini CLI ---
+if ($GeminiCli) {
+  $start = "<!-- gemini-chat-memory:start -->"
+  $end = "<!-- gemini-chat-memory:end -->"
+  $target = Join-Path $GeminiHome "GEMINI.md"
+  New-Item -ItemType Directory -Force $GeminiHome | Out-Null
+  $text = ""
+  if (Test-Path $target) {
+    $text = [IO.File]::ReadAllText($target, $utf8)
+    Copy-Item $target "$target.bak" -Force
+  }
+  $pattern = "(?s)\r?\n?" + [regex]::Escape($start) + ".*?" + [regex]::Escape($end) + "\r?\n?"
+  $text = [regex]::Replace($text, $pattern, "`n").TrimEnd()
+  $commands = Join-Path $GeminiHome "commands"
+  if ($Uninstall) {
+    foreach ($c in "remember.toml", "recall.toml") { Remove-Item (Join-Path $commands $c) -ErrorAction SilentlyContinue }
+    Write-Host "Gemini CLI: removed the block from $target and the /remember, /recall commands"
   } else {
-    Write-Warning "git not found: run 'git init' in $Root yourself, or GEMINI.md will not load"
+    $rules = [IO.File]::ReadAllText((Join-Path $src "rules\memory-rules.$Lang.md"), $utf8).Trim()
+    if ($text) { $text += "`n`n" }
+    $text += "$start`n$rules`n$end"
+    New-Item -ItemType Directory -Force $commands | Out-Null
+    Copy-Item (Join-Path $src "gemini-cli\commands\*.toml") $commands -Force
+    Write-Host "Gemini CLI: rules added to $target (backup: GEMINI.md.bak), commands /remember and /recall installed"
   }
+  [IO.File]::WriteAllText($target, $text + "`n", $utf8)
 }
 
-if ($Project) {
-  $pdir = Join-Path $Root $Project
-  New-Item -ItemType Directory -Force $pdir | Out-Null
-  $pfile = Join-Path $pdir "GEMINI.md"
-  if (Test-Path $pfile) { Write-Host "Kept existing $pfile" }
-  else {
-    Copy-Item (Join-Path $PSScriptRoot "templates\project-GEMINI.md") $pfile
-    Write-Host "Wrote $pfile (edit it: short project context, under ~40 lines)"
-  }
-}
-Write-Host "Done. Gemini's work root: $Root"
+if (-not $Uninstall) { Write-Host "Start a new chat in Antigravity (or a new agy session) to load it." }

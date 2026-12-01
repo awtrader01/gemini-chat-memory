@@ -1,60 +1,67 @@
 #!/usr/bin/env bash
-# Sets up Gemini's work folder with file-based memory:
-#   <root>/GEMINI.md   rules agy / Gemini CLI loads into every job
-#   <root>/JOURNAL.md  log of delegated jobs (created empty if missing)
-#   <root>/.git        agy / Gemini CLI look for GEMINI.md up to the git root, so the root must be a repo
+# Installs "memory between chats" for Gemini.
 #
-#   ./install.sh                          # root = ~/gemini-work (or $AGY_WORK_ROOT)
-#   ./install.sh --root ~/ai/gemini-work
-#   ./install.sh --project my-game        # also creates <root>/my-game/GEMINI.md from the template
-#   ./install.sh --force                  # overwrite an existing root GEMINI.md (a .bak is kept)
+# Antigravity (the app and the agy CLI): a plugin in ~/.gemini/config/plugins/chat-memory/ with the
+# rules (rules/AGENTS.md, always on) and two slash commands, /remember and /recall.
+# Gemini CLI (optional, --gemini-cli): the rules as a marked block in ~/.gemini/GEMINI.md and the same
+# two commands in ~/.gemini/commands/.
+#
+#   ./install.sh                   # Antigravity, English rules (trigger: +m / "remember chat")
+#   ./install.sh --lang ru         # Russian rules (trigger: +з / «запомни чат»)
+#   ./install.sh --gemini-cli      # also Gemini CLI
+#   ./install.sh --uninstall       # remove (add --gemini-cli to remove the Gemini CLI part too)
 set -euo pipefail
 
-here="$(cd "$(dirname "$0")" && pwd)"
-root="${AGY_WORK_ROOT:-$HOME/gemini-work}"
-project=""
-force=0
+src="$(cd "$(dirname "$0")" && pwd)"
+lang="en"; cli=0; uninstall=0
+home="${GEMINI_HOME:-$HOME/.gemini}"
 while [ $# -gt 0 ]; do
   case "$1" in
-    --root) root="${2:?--root needs a path}"; shift 2 ;;
-    --project) project="${2:?--project needs a name}"; shift 2 ;;
-    --force) force=1; shift ;;
-    *) echo "usage: $0 [--root PATH] [--project NAME] [--force]" >&2; exit 1 ;;
+    --lang) lang="${2:?--lang needs en or ru}"; shift 2 ;;
+    --gemini-cli) cli=1; shift ;;
+    --uninstall) uninstall=1; shift ;;
+    *) echo "usage: $0 [--lang en|ru] [--gemini-cli] [--uninstall]" >&2; exit 1 ;;
   esac
 done
+case "$lang" in en|ru) ;; *) echo "--lang must be en or ru" >&2; exit 1 ;; esac
+plugin="$home/config/plugins/chat-memory"
 
-mkdir -p "$root"
-root="$(cd "$root" && pwd)"
-
-if [ -f "$root/GEMINI.md" ] && [ "$force" -eq 0 ]; then
-  echo "Kept existing $root/GEMINI.md (use --force to replace it)"
+# --- Antigravity plugin ---
+rm -rf "$plugin"
+if [ "$uninstall" -eq 1 ]; then
+  echo "Removed $plugin"
 else
-  [ -f "$root/GEMINI.md" ] && cp "$root/GEMINI.md" "$root/GEMINI.md.bak"
-  cp "$here/GEMINI.md" "$root/GEMINI.md"
-  echo "Wrote $root/GEMINI.md"
+  mkdir -p "$plugin/rules"
+  cp "$src/plugin.json" "$plugin/"
+  cp "$src/rules/memory-rules.$lang.md" "$plugin/rules/AGENTS.md"
+  cp -R "$src/skills" "$plugin/"
+  echo "Antigravity: installed the chat-memory plugin ($lang) into $plugin"
 fi
 
-if [ ! -f "$root/JOURNAL.md" ]; then
-  echo "# Gemini work journal" > "$root/JOURNAL.md"
-  echo "Created $root/JOURNAL.md"
-fi
-
-if [ ! -e "$root/.git" ]; then
-  if command -v git >/dev/null 2>&1; then
-    git -C "$root" init -q
-    echo "Initialised a git repository in $root"
+# --- Gemini CLI ---
+if [ "$cli" -eq 1 ]; then
+  start="<!-- gemini-chat-memory:start -->"
+  end="<!-- gemini-chat-memory:end -->"
+  target="$home/GEMINI.md"
+  mkdir -p "$home/commands"
+  touch "$target"
+  cp "$target" "$target.bak"
+  tmp="$(mktemp)"
+  awk -v s="$start" -v e="$end" '
+    $0 == s { skip = 1; next }
+    $0 == e { skip = 0; next }
+    !skip   { print }
+  ' "$target" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > "$tmp"
+  if [ "$uninstall" -eq 1 ]; then
+    rm -f "$home/commands/remember.toml" "$home/commands/recall.toml"
+    echo "Gemini CLI: removed the block from $target and the /remember, /recall commands"
   else
-    echo "warning: git not found: run 'git init' in $root yourself, or GEMINI.md will not load" >&2
+    [ -s "$tmp" ] && printf '\n' >> "$tmp"
+    { echo "$start"; cat "$src/rules/memory-rules.$lang.md"; echo "$end"; } >> "$tmp"
+    cp "$src"/gemini-cli/commands/*.toml "$home/commands/"
+    echo "Gemini CLI: rules added to $target (backup: GEMINI.md.bak), commands /remember and /recall installed"
   fi
+  mv "$tmp" "$target"
 fi
 
-if [ -n "$project" ]; then
-  mkdir -p "$root/$project"
-  if [ -f "$root/$project/GEMINI.md" ]; then
-    echo "Kept existing $root/$project/GEMINI.md"
-  else
-    cp "$here/templates/project-GEMINI.md" "$root/$project/GEMINI.md"
-    echo "Wrote $root/$project/GEMINI.md (edit it: short project context, under ~40 lines)"
-  fi
-fi
-echo "Done. Gemini's work root: $root"
+[ "$uninstall" -eq 1 ] || echo "Start a new chat in Antigravity (or a new agy session) to load it."
