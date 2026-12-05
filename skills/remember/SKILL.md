@@ -12,5 +12,6 @@ description: >-
    `~/.gemini/chat-memory.md` when there is no workspace. Create the `.gemini` folder if needed.
 3. Up to ~30 lines, in the user's language, with these sections: goal, what is done, current state,
    decisions and why, key files, open questions, next step. Keep only what is true now: delete stale
-   lines, never append a history log.
+   lines, never append a history log. Never write secrets (keys, tokens, passwords) or
+   personal data into it.
 4. Reply with one line: "Remembered" (in Russian: «Запомнил»).

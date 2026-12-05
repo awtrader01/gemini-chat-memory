@@ -40,6 +40,10 @@ if ($GeminiCli) {
   $text = ""
   if (Test-Path $target) {
     $text = [IO.File]::ReadAllText($target, $utf8)
+    # a start marker without its end marker (an edited file): stop, so nothing is lost or duplicated
+    $ns = [regex]::Matches($text, [regex]::Escape($start)).Count
+    $ne = [regex]::Matches($text, [regex]::Escape($end)).Count
+    if ($ns -ne $ne -or $ns -gt 1) { throw "The markers $start / $end in $target do not pair up; fix the file by hand." }
     Copy-Item $target "$target.bak" -Force
   }
   $pattern = "(?s)\r?\n?" + [regex]::Escape($start) + ".*?" + [regex]::Escape($end) + "\r?\n?"
@@ -56,7 +60,10 @@ if ($GeminiCli) {
     Copy-Item (Join-Path $src "gemini-cli\commands\*.toml") $commands -Force
     Write-Host "Gemini CLI: rules added to $target (backup: GEMINI.md.bak), commands /remember and /recall installed"
   }
-  [IO.File]::WriteAllText($target, $text + "`n", $utf8)
+  # write a temp file next to the target and swap it in, so a crash never leaves a half-written GEMINI.md
+  $tmp = "$target.tmp"
+  [IO.File]::WriteAllText($tmp, $text + "`n", $utf8)
+  Move-Item -Force $tmp $target
 }
 
 if (-not $Uninstall) { Write-Host "Start a new chat in Antigravity (or a new agy session) to load it." }

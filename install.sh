@@ -45,19 +45,29 @@ if [ "$cli" -eq 1 ]; then
   target="$home/GEMINI.md"
   mkdir -p "$home/commands"
   touch "$target"
+  # a start marker without its end marker (an edited file) would make the removal below eat everything
+  # after it: stop instead and let the user fix the file
+  count() { tr -d '\r' < "$target" | grep -cxF "$1" || true; }
+  if [ "$(count "$start")" != "$(count "$end")" ] || [ "$(count "$start")" -gt 1 ]; then
+    echo "error: the markers $start / $end in $target do not pair up; fix the file by hand" >&2
+    exit 1
+  fi
   cp "$target" "$target.bak"
-  tmp="$(mktemp)"
+  # the temp file sits next to the target, so the final mv is an atomic rename
+  tmp="$(mktemp "$home/.GEMINI.md.XXXXXX")"
+  trap 'rm -f "$tmp"' EXIT
   awk -v s="$start" -v e="$end" '
-    $0 == s { skip = 1; next }
-    $0 == e { skip = 0; next }
-    !skip   { print }
+    { line = $0; sub(/\r$/, "", line) }
+    line == s { skip = 1; next }
+    line == e { skip = 0; next }
+    !skip     { print }
   ' "$target" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > "$tmp"
   if [ "$uninstall" -eq 1 ]; then
     rm -f "$home/commands/remember.toml" "$home/commands/recall.toml"
     echo "Gemini CLI: removed the block from $target and the /remember, /recall commands"
   else
     [ -s "$tmp" ] && printf '\n' >> "$tmp"
-    { echo "$start"; cat "$src/rules/memory-rules.$lang.md"; echo "$end"; } >> "$tmp"
+    { echo "$start"; tr -d '\r' < "$src/rules/memory-rules.$lang.md"; echo "$end"; } >> "$tmp"
     cp "$src"/gemini-cli/commands/*.toml "$home/commands/"
     echo "Gemini CLI: rules added to $target (backup: GEMINI.md.bak), commands /remember and /recall installed"
   fi
